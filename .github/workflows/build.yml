@@ -74,8 +74,8 @@ jobs:
                   applicationId 'com.bryar.iranianaccounting'
                   minSdk 23
                   targetSdk 35
-                  versionCode 2
-                  versionName '1.1'
+                  versionCode 3
+                  versionName '1.2'
               }
           }
           EOF
@@ -108,13 +108,32 @@ jobs:
           import android.webkit.WebSettings;
           import android.webkit.WebChromeClient;
           import android.webkit.ValueCallback;
+          import android.webkit.JavascriptInterface;
           import android.content.Intent;
           import android.net.Uri;
+          import java.io.OutputStream;
 
           public class MainActivity extends Activity {
               private WebView web;
               private ValueCallback<Uri[]> fileCallback;
               private static final int FILE_REQUEST = 1001;
+              private static final int SAVE_REQUEST = 1002;
+              private String pendingBackup = "";
+
+              public class AndroidBridge {
+                  @JavascriptInterface
+                  public void saveBackup(String json) {
+                      pendingBackup = json;
+
+                      runOnUiThread(() -> {
+                          Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                          intent.addCategory(Intent.CATEGORY_OPENABLE);
+                          intent.setType("application/json");
+                          intent.putExtra(Intent.EXTRA_TITLE, "Bryar-Accounting-Backup.json");
+                          startActivityForResult(intent, SAVE_REQUEST);
+                      });
+                  }
+              }
 
               @Override
               protected void onCreate(Bundle savedInstanceState) {
@@ -125,7 +144,10 @@ jobs:
                   settings.setJavaScriptEnabled(true);
                   settings.setDomStorageEnabled(true);
                   settings.setAllowFileAccess(true);
+                  settings.setAllowContentAccess(true);
                   settings.setDatabaseEnabled(true);
+
+                  web.addJavascriptInterface(new AndroidBridge(), "AndroidBridge");
 
                   web.setWebChromeClient(new WebChromeClient() {
                       @Override
@@ -136,6 +158,7 @@ jobs:
                           if (fileCallback != null) {
                               fileCallback.onReceiveValue(null);
                           }
+
                           fileCallback = callback;
 
                           Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -165,13 +188,34 @@ jobs:
                       fileCallback.onReceiveValue(results);
                       fileCallback = null;
                   }
+
+                  if (requestCode == SAVE_REQUEST) {
+                      if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                          try {
+                              OutputStream output = getContentResolver().openOutputStream(data.getData());
+                              if (output != null) {
+                                  output.write(pendingBackup.getBytes("UTF-8"));
+                                  output.close();
+                              }
+                          } catch (Exception e) {
+                              e.printStackTrace();
+                          }
+                      }
+                      pendingBackup = "";
+                  }
               }
 
               @Override
               protected void onDestroy() {
+                  if (fileCallback != null) {
+                      fileCallback.onReceiveValue(null);
+                      fileCallback = null;
+                  }
+
                   if (web != null) {
                       web.destroy();
                   }
+
                   super.onDestroy();
               }
           }
