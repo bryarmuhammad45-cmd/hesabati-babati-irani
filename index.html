@@ -318,7 +318,7 @@ let el=$(id);if(!arr.length){el.innerHTML='<div class="empty">هیچ تۆمار�
 el.innerHTML=arr.slice(0,100).map(x=>{
 let detail='',amount=0;
 if(type==='buys'){amount=Number(x.qty)*Number(x.price);detail=`${x.qty} دانە × ${money(x.price)} · ${esc(x.supplier||'بێ ناوی فرۆشیار')}`;}
-if(type==='sales){amount=Number(x.qty)*Number(x.price);detail=`${x.qty} دانە × ${money(x.price)} · پارە وەرگیرا`;}
+if(type==='sales'){amount=Number(x.qty)*Number(x.price);detail=`${x.qty} دانە × ${money(x.price)} · پارە وەرگیرا`;}
 if(type==='expenses'){amount=Number(x.amount);detail='خەرجی';}
 return `<div class="item"><div style="flex:1;min-width:0"><b>${esc(x.name)}</b><div class="muted">${detail}</div><div class="muted">${esc(x.date||'')}</div><div class="actions"><button type="button" class="secondary" data-edit="${type}" data-id="${esc(x.id)}">✏️ دەستکاری</button><button type="button" class="secondary danger" data-delete="${type}" data-id="${esc(x.id)}">🗑️ سڕینەوە</button></div></div><b>${money(amount)}</b></div>`;
 }).join('');
