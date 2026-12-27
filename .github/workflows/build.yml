@@ -9,6 +9,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -67,34 +68,48 @@ jobs:
           plugins {
               id 'com.android.application'
           }
+
           android {
               namespace 'com.bryar.iranianaccounting'
               compileSdk 35
+
               defaultConfig {
                   applicationId 'com.bryar.iranianaccounting'
                   minSdk 23
                   targetSdk 35
-                  versionCode 3
-                  versionName '1.2'
+                  versionCode 4
+                  versionName '1.3'
               }
           }
           EOF
 
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-permission android:name="android.permission.CAMERA"/>
+
+              <uses-feature
+                  android:name="android.hardware.camera"
+                  android:required="false"/>
+
               <application
                   android:label="حساباتی کاڵای ئێرانی بڕیار"
                   android:icon="@mipmap/ic_launcher"
                   android:theme="@android:style/Theme.Material.Light.NoActionBar"
-                  android:usesCleartextTraffic="true">
+                  android:usesCleartextTraffic="true"
+                  android:hardwareAccelerated="true">
+
                   <activity
                       android:name=".MainActivity"
                       android:exported="true">
+
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN"/>
                           <category android:name="android.intent.category.LAUNCHER"/>
                       </intent-filter>
+
                   </activity>
+
               </application>
           </manifest>
           EOF
@@ -104,23 +119,34 @@ jobs:
 
           import android.app.Activity;
           import android.os.Bundle;
+          import android.Manifest;
+          import android.content.Intent;
+          import android.content.pm.PackageManager;
+          import android.net.Uri;
           import android.webkit.WebView;
           import android.webkit.WebSettings;
           import android.webkit.WebChromeClient;
+          import android.webkit.PermissionRequest;
           import android.webkit.ValueCallback;
           import android.webkit.JavascriptInterface;
-          import android.content.Intent;
-          import android.net.Uri;
+          import android.widget.Toast;
+
           import java.io.OutputStream;
 
           public class MainActivity extends Activity {
+
               private WebView web;
               private ValueCallback<Uri[]> fileCallback;
+              private PermissionRequest pendingCameraRequest;
+
               private static final int FILE_REQUEST = 1001;
               private static final int SAVE_REQUEST = 1002;
+              private static final int CAMERA_REQUEST = 2001;
+
               private String pendingBackup = "";
 
               public class AndroidBridge {
+
                   @JavascriptInterface
                   public void saveBackup(String json) {
                       pendingBackup = json;
@@ -129,7 +155,11 @@ jobs:
                           Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
                           intent.addCategory(Intent.CATEGORY_OPENABLE);
                           intent.setType("application/json");
-                          intent.putExtra(Intent.EXTRA_TITLE, "Bryar-Accounting-Backup.json");
+                          intent.putExtra(
+                              Intent.EXTRA_TITLE,
+                              "Bryar-Accounting-Backup.json"
+                          );
+
                           startActivityForResult(intent, SAVE_REQUEST);
                       });
                   }
@@ -140,48 +170,160 @@ jobs:
                   super.onCreate(savedInstanceState);
 
                   web = new WebView(this);
+
                   WebSettings settings = web.getSettings();
                   settings.setJavaScriptEnabled(true);
                   settings.setDomStorageEnabled(true);
                   settings.setAllowFileAccess(true);
                   settings.setAllowContentAccess(true);
                   settings.setDatabaseEnabled(true);
+                  settings.setJavaScriptCanOpenWindowsAutomatically(true);
+                  settings.setMediaPlaybackRequiresUserGesture(false);
 
-                  web.addJavascriptInterface(new AndroidBridge(), "AndroidBridge");
+                  web.addJavascriptInterface(
+                      new AndroidBridge(),
+                      "AndroidBridge"
+                  );
 
                   web.setWebChromeClient(new WebChromeClient() {
+
+                      @Override
+                      public void onPermissionRequest(PermissionRequest request) {
+
+                          runOnUiThread(() -> {
+
+                              boolean needsCamera = false;
+
+                              for (String resource : request.getResources()) {
+                                  if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource)) {
+                                      needsCamera = true;
+                                  }
+                              }
+
+                              if (!needsCamera) {
+                                  request.deny();
+                                  return;
+                              }
+
+                              if (checkSelfPermission(Manifest.permission.CAMERA)
+                                      == PackageManager.PERMISSION_GRANTED) {
+
+                                  request.grant(new String[]{
+                                      PermissionRequest.RESOURCE_VIDEO_CAPTURE
+                                  });
+
+                              } else {
+
+                                  pendingCameraRequest = request;
+
+                                  requestPermissions(
+                                      new String[]{
+                                          Manifest.permission.CAMERA
+                                      },
+                                      CAMERA_REQUEST
+                                  );
+                              }
+                          });
+                      }
+
+                      @Override
+                      public void onPermissionRequestCanceled(
+                              PermissionRequest request) {
+
+                          if (pendingCameraRequest == request) {
+                              pendingCameraRequest = null;
+                          }
+                      }
+
                       @Override
                       public boolean onShowFileChooser(
                               WebView view,
                               ValueCallback<Uri[]> callback,
                               FileChooserParams params) {
+
                           if (fileCallback != null) {
                               fileCallback.onReceiveValue(null);
                           }
 
                           fileCallback = callback;
 
-                          Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-                          intent.addCategory(Intent.CATEGORY_OPENABLE);
-                          intent.setType("application/json");
+                          try {
+                              Intent intent = params.createIntent();
+                              startActivityForResult(intent, FILE_REQUEST);
+                              return true;
 
-                          startActivityForResult(intent, FILE_REQUEST);
-                          return true;
+                          } catch (Exception e) {
+                              fileCallback = null;
+                              callback.onReceiveValue(null);
+                              Toast.makeText(
+                                  MainActivity.this,
+                                  "ناتوانرێت فایل بکرێتەوە",
+                                  Toast.LENGTH_SHORT
+                              ).show();
+
+                              return false;
+                          }
                       }
                   });
 
                   setContentView(web);
+
+                  // هەمان ناونیشانی پێشوو بۆ پاراستنی داتاکانی localStorage
                   web.loadUrl("file:///android_asset/index.html");
               }
 
               @Override
-              protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+              public void onRequestPermissionsResult(
+                      int requestCode,
+                      String[] permissions,
+                      int[] grantResults) {
+
+                  super.onRequestPermissionsResult(
+                      requestCode,
+                      permissions,
+                      grantResults
+                  );
+
+                  if (requestCode == CAMERA_REQUEST &&
+                          pendingCameraRequest != null) {
+
+                      if (grantResults.length > 0 &&
+                              grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+
+                          pendingCameraRequest.grant(new String[]{
+                              PermissionRequest.RESOURCE_VIDEO_CAPTURE
+                          });
+
+                      } else {
+                          pendingCameraRequest.deny();
+
+                          Toast.makeText(
+                              this,
+                              "مۆڵەتی کامێرە پێویستە",
+                              Toast.LENGTH_LONG
+                          ).show();
+                      }
+
+                      pendingCameraRequest = null;
+                  }
+              }
+
+              @Override
+              protected void onActivityResult(
+                      int requestCode,
+                      int resultCode,
+                      Intent data) {
+
                   super.onActivityResult(requestCode, resultCode, data);
 
                   if (requestCode == FILE_REQUEST && fileCallback != null) {
+
                       Uri[] results = null;
 
-                      if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                      if (resultCode == RESULT_OK &&
+                              data != null &&
+                              data.getData() != null) {
+
                           results = new Uri[]{data.getData()};
                       }
 
@@ -190,26 +332,64 @@ jobs:
                   }
 
                   if (requestCode == SAVE_REQUEST) {
-                      if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+
+                      if (resultCode == RESULT_OK &&
+                              data != null &&
+                              data.getData() != null) {
+
                           try {
-                              OutputStream output = getContentResolver().openOutputStream(data.getData());
+                              OutputStream output =
+                                  getContentResolver().openOutputStream(data.getData());
+
                               if (output != null) {
-                                  output.write(pendingBackup.getBytes("UTF-8"));
+                                  output.write(
+                                      pendingBackup.getBytes("UTF-8")
+                                  );
                                   output.close();
+
+                                  Toast.makeText(
+                                      this,
+                                      "پاشەکەوت بە سەرکەوتوویی هەڵگیرا",
+                                      Toast.LENGTH_LONG
+                                  ).show();
                               }
+
                           } catch (Exception e) {
                               e.printStackTrace();
+
+                              Toast.makeText(
+                                  this,
+                                  "هەڵە لە هەڵگرتنی پاشەکەوت",
+                                  Toast.LENGTH_LONG
+                              ).show();
                           }
                       }
+
                       pendingBackup = "";
                   }
               }
 
               @Override
+              public void onBackPressed() {
+
+                  if (web != null && web.canGoBack()) {
+                      web.goBack();
+                  } else {
+                      super.onBackPressed();
+                  }
+              }
+
+              @Override
               protected void onDestroy() {
+
                   if (fileCallback != null) {
                       fileCallback.onReceiveValue(null);
                       fileCallback = null;
+                  }
+
+                  if (pendingCameraRequest != null) {
+                      pendingCameraRequest.deny();
+                      pendingCameraRequest = null;
                   }
 
                   if (web != null) {
@@ -234,4 +414,3 @@ jobs:
         with:
           name: Bryar-Iranian-APK
           path: app/build/outputs/apk/debug/app-debug.apk
-          
